@@ -15,6 +15,9 @@
 #                   raw  — required for LVM/Ceph storage
 #                   qcow2 — use for directory-backed storage (local, NFS)
 #   --template-name Override template name    (default: devpod-<distro>-<version>)
+#   --memory        Template RAM in MB         (default: 2048)
+#   --cores         Template vCPU cores        (default: 2)
+#   --disk-size     Grow the template disk to this many GB (default: keep the image size)
 #   --pool          Resource pool name. Enables least-privilege mode: a custom
 #                   role is granted on /pool/<name> only (not on /vms), and the
 #                   template gets the read/clone-only PVETemplateUser role. The
@@ -37,6 +40,9 @@ VMID="9000"
 IMAGE="ubuntu:24.04"
 DISK_FORMAT="raw"
 TEMPLATE_NAME=""
+MEMORY="2048"
+CORES="2"
+DISK_SIZE=""
 POOL=""
 DRY_RUN=0
 
@@ -73,6 +79,9 @@ while [[ $# -gt 0 ]]; do
         --image)         IMAGE="$2";         shift 2 ;;
         --disk-format)   DISK_FORMAT="$2";   shift 2 ;;
         --template-name) TEMPLATE_NAME="$2"; shift 2 ;;
+        --memory)        MEMORY="$2";        shift 2 ;;
+        --cores)         CORES="$2";         shift 2 ;;
+        --disk-size)     DISK_SIZE="$2";     shift 2 ;;
         --pool)          POOL="$2";          shift 2 ;;
         --dry-run)       DRY_RUN=1;          shift   ;;
         --help|-h)       usage ;;
@@ -121,6 +130,7 @@ log "VMID:          ${VMID}"
 log "Image:         ${IMAGE} (codename: ${CODENAME})"
 log "Disk format:   ${DISK_FORMAT}"
 log "Template name: ${TEMPLATE_NAME}"
+log "Template size: ${MEMORY} MB, ${CORES} cores${DISK_SIZE:+, disk ${DISK_SIZE}G}"
 log "Pool:          ${POOL:-<none: legacy /vms grant>}"
 [[ $DRY_RUN -eq 1 ]] && log "Mode:          dry-run (no changes will be made)"
 
@@ -292,8 +302,8 @@ fi
 # Create VM
 run qm create "${VMID}" \
     --name "${TEMPLATE_NAME}" \
-    --memory 2048 \
-    --cores 2 \
+    --memory "${MEMORY}" \
+    --cores "${CORES}" \
     --ostype l26 \
     --net0 "virtio,bridge=${BRIDGE}" \
     --agent 1 \
@@ -321,6 +331,7 @@ run qm set "${VMID}" --boot order=virtio0
 run qm set "${VMID}" --scsi1 "${STORAGE}:cloudinit"
 run qm set "${VMID}" --cicustom "vendor=local:snippets/${TEMPLATE_NAME}-vendor.yaml"
 run qm set "${VMID}" --ciupgrade 0
+[[ -n "$DISK_SIZE" ]] && run qm resize "${VMID}" virtio0 "${DISK_SIZE}G"
 
 # Convert to template
 run qm template "${VMID}"

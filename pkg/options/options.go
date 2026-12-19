@@ -22,7 +22,7 @@ type Options struct {
 	VMStartID int
 	Pool string // optional Proxmox resource pool; new VMs are created inside it
 
-	// VM specs
+	// VM specs. Defaults apply when unset; an explicit 0 means "inherit from the template".
 	Memory int
 	Cores int
 	DiskSize int

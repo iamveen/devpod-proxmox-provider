@@ -161,27 +161,11 @@ func mapProxmoxStatus(status string) string {
 	}
 }
 
-func TestCreate_DiskResizeLogic(t *testing.T) {
-	// Test that disk resize is only triggered when VM_DISK_SIZE > template size
-	templateDiskGB := 17
-
-	tests := []struct {
-		diskSize    int
-		shouldResize bool
-	}{
-		{50, true},
-		{17, false},
-		{16, false},
-		{100, true},
-	}
-
-	for _, tt := range tests {
-		t.Run(fmt.Sprintf("disk=%d", tt.diskSize), func(t *testing.T) {
-			wouldResize := tt.diskSize > templateDiskGB
-			if wouldResize != tt.shouldResize {
-				t.Errorf("disk=%d: would resize=%v, expected=%v", tt.diskSize, wouldResize, tt.shouldResize)
-			}
-		})
+func TestDiskResizeTarget(t *testing.T) {
+	for in, want := range map[int]string{0: "", -1: "", 50: "50G", 100: "100G"} {
+		if got := diskResizeTarget(in); got != want {
+			t.Errorf("diskResizeTarget(%d) = %q, want %q", in, got, want)
+		}
 	}
 }
 

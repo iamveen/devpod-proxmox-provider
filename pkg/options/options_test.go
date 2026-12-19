@@ -20,14 +20,8 @@ func TestDefaultOptions(t *testing.T) {
 	if opts.VMStartID != 2000 {
 		t.Errorf("expected VMStartID 2000, got %d", opts.VMStartID)
 	}
-	if opts.Memory != 4096 {
-		t.Errorf("expected memory 4096, got %d", opts.Memory)
-	}
-	if opts.Cores != 2 {
-		t.Errorf("expected cores 2, got %d", opts.Cores)
-	}
-	if opts.DiskSize != 50 {
-		t.Errorf("expected disk size 50, got %d", opts.DiskSize)
+	if opts.Memory != 4096 || opts.Cores != 2 || opts.DiskSize != 50 {
+		t.Errorf("unexpected VM spec defaults: memory=%d cores=%d disk=%d", opts.Memory, opts.Cores, opts.DiskSize)
 	}
 	if opts.OSType != "l26" {
 		t.Errorf("expected OS type 'l26', got '%s'", opts.OSType)
@@ -177,5 +171,15 @@ func TestFromEnv_Pool(t *testing.T) {
 	t.Setenv("PROXMOX_POOL", " devpod ")
 	if got := options.FromEnv().Pool; got != "devpod" {
 		t.Errorf("expected pool 'devpod', got %q", got)
+	}
+}
+
+func TestFromEnv_ZeroInheritsFromTemplate(t *testing.T) {
+	t.Setenv("VM_MEMORY", "0")
+	t.Setenv("VM_CORES", "0")
+	t.Setenv("VM_DISK_SIZE", "0")
+	opts := options.FromEnv()
+	if opts.Memory != 0 || opts.Cores != 0 || opts.DiskSize != 0 {
+		t.Errorf("explicit 0 must override the defaults, got memory=%d cores=%d disk=%d", opts.Memory, opts.Cores, opts.DiskSize)
 	}
 }

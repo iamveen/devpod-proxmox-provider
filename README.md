@@ -114,9 +114,9 @@ Set options with `devpod provider set-options proxmox -o KEY=VALUE`.
 | `PROXMOX_NETWORK` | `vmbr0` | Network bridge to attach VMs to |
 | `PROXMOX_VM_START_ID` | `2000` | Starting VMID for workspace VMs (increments until a free ID is found) |
 | `PROXMOX_POOL` | _(none)_ | Resource pool for new VMs; use with `setup.sh --pool` for a pool-scoped token |
-| `VM_MEMORY` | `4096` | VM memory in MB |
-| `VM_CORES` | `2` | Number of vCPU cores |
-| `VM_DISK_SIZE` | `50` | VM disk size in GB |
+| `VM_MEMORY` | `4096` | VM memory in MB. `0` = use the template's memory |
+| `VM_CORES` | `2` | Number of vCPU cores. `0` = use the template's cores |
+| `VM_DISK_SIZE` | `50` | Grow the disk to this size in GB (must exceed the template disk). `0` = keep the template's disk |
 
 ## Usage
 
@@ -141,7 +141,7 @@ Workspace VMs are named `devpod-{machine-id}` and tagged `devpod` in Proxmox.
 1. `devpod up` calls the provider's `create` command
 2. The provider clones the cloud-init template to a new VM
 3. Cloud-init is applied: SSH key, DHCP network, `devpod` user
-4. If `VM_DISK_SIZE` exceeds the template disk, the disk is resized
+4. `VM_MEMORY`, `VM_CORES` and `VM_DISK_SIZE` are applied to the clone; with `0` the template's RAM, cores and disk are kept
 5. The VM is started; the provider polls until the QEMU guest agent reports an IP
 6. DevPod connects via SSH, installs its agent, and launches the devcontainer
 7. Your IDE connects to the workspace over SSH

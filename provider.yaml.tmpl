@@ -59,13 +59,13 @@ options:
     description: "Starting VMID for machine VMs (auto-increments until free ID found)"
     default: "2000"
   VM_MEMORY:
-    description: "VM memory in MB"
+    description: "VM memory in MB. 0 = use the template's memory."
     default: "4096"
   VM_CORES:
-    description: "Number of vCPU cores"
+    description: "Number of vCPU cores. 0 = use the template's cores."
     default: "2"
   VM_DISK_SIZE:
-    description: "VM disk size in GB"
+    description: "Grow the VM disk to this many GB (must exceed the template disk). 0 = keep the template's disk."
     default: "50"
   VM_OS_TYPE:
     description: "Proxmox OS type for the VM"
