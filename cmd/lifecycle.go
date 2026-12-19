@@ -131,21 +131,3 @@ func runStop(cmd *cobra.Command, args []string) error {
 	}
 	return nil
 }
-
-// command outputs the SSH command template for DevPod to execute on the VM.
-var commandCmd = &cobra.Command{
-	Use:   "command",
-	Short: "Output SSH command template for DevPod helper commands",
-	RunE:  runCommand,
-}
-
-func init() {
-	RootCmd.AddCommand(commandCmd)
-}
-
-func runCommand(cmd *cobra.Command, args []string) error {
-	// The command template uses DevPod's SSH machinery — we just output
-	// what DevPod needs to run helper commands on the machine.
-	fmt.Fprintln(cmd.OutOrStdout(), `"${DEVPOD}" helper sh -c "${COMMAND}"`)
-	return nil
-}

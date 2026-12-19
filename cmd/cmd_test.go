@@ -2,14 +2,17 @@ package cmd
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
-	"strings"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/iamveen/devpod-proxmox-provider/pkg/options"
 	"github.com/iamveen/devpod-proxmox-provider/pkg/proxmox"
+	"golang.org/x/crypto/ssh"
 )
 
 // --- Helper: set up context with mocks by replacing createVMByMachineID ---
@@ -206,18 +209,6 @@ func TestCreate_CloneRetryLogic(t *testing.T) {
 	}
 }
 
-func TestCommandTemplate(t *testing.T) {
-	// Verify the command template is correct
-	expected := `"${DEVPOD}" helper sh -c "${COMMAND}"`
-	
-	var sb strings.Builder
-	fmt.Fprintln(&sb, expected)
-	output := strings.TrimSpace(sb.String())
-	if output != expected {
-		t.Errorf("expected '%s', got '%s'", expected, output)
-	}
-}
-
 func TestWaitForTask_PollingBehavior(t *testing.T) {
 	// Test that WaitForTask polls with the mock
 	callCount := 0
@@ -281,4 +272,27 @@ func TestTryClone_PassesPool(t *testing.T) {
 		return
 	}
 	t.Fatal("CloneVM not called")
+}
+
+func TestHostKeyCallback_TOFU(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ssh_host_key")
+	newKey := func() ssh.PublicKey {
+		pub, _, _ := ed25519.GenerateKey(rand.Reader)
+		k, err := ssh.NewPublicKey(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	a, b := newKey(), newKey()
+	cb := hostKeyCallback(path)
+	if err := cb("h", nil, a); err != nil {
+		t.Fatalf("first use should pin: %v", err)
+	}
+	if err := cb("h", nil, a); err != nil {
+		t.Fatalf("same key should pass: %v", err)
+	}
+	if err := cb("h", nil, b); err == nil {
+		t.Fatal("changed key must be rejected")
+	}
 }

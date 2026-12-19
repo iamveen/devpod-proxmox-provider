@@ -53,7 +53,8 @@ func (c *HTTPClient) do(ctx context.Context, method, path string, body url.Value
 	var req *http.Request
 	var err error
 
-	if method == http.MethodGet {
+	// GET and DELETE carry parameters in the query string (Proxmox ignores DELETE bodies).
+	if method == http.MethodGet || method == http.MethodDelete {
 		query := ""
 		if body != nil {
 			query = body.Encode()
@@ -272,12 +273,13 @@ func (c *HTTPClient) ShutdownVM(ctx context.Context, node string, vmid int) (str
 
 // DeleteVM destroys a VM and its disks.
 func (c *HTTPClient) DeleteVM(ctx context.Context, node string, vmid int, purge bool) (string, error) {
-	path := fmt.Sprintf("/nodes/%s/qemu/%d/destroy", node, vmid)
+	path := fmt.Sprintf("/nodes/%s/qemu/%d", node, vmid)
 	params := url.Values{}
 	if purge {
 		params.Set("purge", "1")
+		params.Set("destroy-unreferenced-disks", "1")
 	}
-	data, err := c.do(ctx, http.MethodPost, path, params)
+	data, err := c.do(ctx, http.MethodDelete, path, params)
 	if err != nil {
 		return "", err
 	}

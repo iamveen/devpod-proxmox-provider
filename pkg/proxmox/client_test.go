@@ -248,13 +248,14 @@ func TestShutdownVM(t *testing.T) {
 
 func TestDeleteVM(t *testing.T) {
 	server, client := newTestServer(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.URL.Path, "/qemu/101/destroy") {
-			t.Errorf("expected destroy path, got %s", r.URL.Path)
+		if r.Method != http.MethodDelete {
+			t.Errorf("expected DELETE, got %s", r.Method)
 		}
-		body, _ := io.ReadAll(r.Body)
-		params, _ := url.ParseQuery(string(body))
-		if params.Get("purge") != "1" {
-			t.Errorf("expected purge=1, got '%s'", params.Get("purge"))
+		if !strings.HasSuffix(r.URL.Path, "/nodes/pve1/qemu/101") {
+			t.Errorf("expected DELETE /nodes/pve1/qemu/101, got %s", r.URL.Path)
+		}
+		if got := r.URL.Query().Get("purge"); got != "1" {
+			t.Errorf("expected purge=1 in query, got '%s'", got)
 		}
 		json.NewEncoder(w).Encode(map[string]string{
 			"data": "UPID:pve1:00001234:destroy:qmdestroy:101:root@pam:",
