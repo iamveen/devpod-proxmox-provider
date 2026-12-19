@@ -2,13 +2,17 @@ package cmd
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
-	"strings"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/iamveen/devpod-proxmox-provider/pkg/options"
 	"github.com/iamveen/devpod-proxmox-provider/pkg/proxmox"
+	"golang.org/x/crypto/ssh"
 )
 
 // --- Helper: set up context with mocks by replacing createVMByMachineID ---
@@ -157,27 +161,11 @@ func mapProxmoxStatus(status string) string {
 	}
 }
 
-func TestCreate_DiskResizeLogic(t *testing.T) {
-	// Test that disk resize is only triggered when VM_DISK_SIZE > template size
-	templateDiskGB := 17
-
-	tests := []struct {
-		diskSize    int
-		shouldResize bool
-	}{
-		{50, true},
-		{17, false},
-		{16, false},
-		{100, true},
-	}
-
-	for _, tt := range tests {
-		t.Run(fmt.Sprintf("disk=%d", tt.diskSize), func(t *testing.T) {
-			wouldResize := tt.diskSize > templateDiskGB
-			if wouldResize != tt.shouldResize {
-				t.Errorf("disk=%d: would resize=%v, expected=%v", tt.diskSize, wouldResize, tt.shouldResize)
-			}
-		})
+func TestDiskResizeTarget(t *testing.T) {
+	for in, want := range map[int]string{0: "", -1: "", 50: "50G", 100: "100G"} {
+		if got := diskResizeTarget(in); got != want {
+			t.Errorf("diskResizeTarget(%d) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -202,18 +190,6 @@ func TestCreate_CloneRetryLogic(t *testing.T) {
 	}
 	if attemptedVMIDs[0] != 2000 || attemptedVMIDs[1] != 2001 || attemptedVMIDs[2] != 2002 {
 		t.Errorf("expected VMIDs 2000,2001,2002, got %v", attemptedVMIDs)
-	}
-}
-
-func TestCommandTemplate(t *testing.T) {
-	// Verify the command template is correct
-	expected := `"${DEVPOD}" helper sh -c "${COMMAND}"`
-	
-	var sb strings.Builder
-	fmt.Fprintln(&sb, expected)
-	output := strings.TrimSpace(sb.String())
-	if output != expected {
-		t.Errorf("expected '%s', got '%s'", expected, output)
 	}
 }
 
@@ -259,3 +235,75 @@ func TestMockClient_RecordsAllCalls(t *testing.T) {
 	}
 }
 
+
+func TestTryClone_PassesPool(t *testing.T) {
+	mock := &proxmox.MockClient{CloneVMUPID: "UPID:x"}
+	opts := options.Options{Node: "pve", Storage: "local-lvm", Pool: "devpod", Cores: 2, Memory: 4096}
+	if err := tryClone(context.Background(), mock, opts, 9000, 2001, "devpod-m", "key"); err != nil {
+		t.Fatalf("tryClone: %v", err)
+	}
+	for _, c := range mock.Calls {
+		if c.Method != "CloneVM" {
+			continue
+		}
+		req, ok := c.Args[2].(proxmox.CloneRequest)
+		if !ok {
+			t.Fatalf("unexpected CloneVM args: %#v", c.Args)
+		}
+		if req.Pool != "devpod" {
+			t.Errorf("expected Pool 'devpod', got %q", req.Pool)
+		}
+		return
+	}
+	t.Fatal("CloneVM not called")
+}
+
+func TestHostKeyCallback_TOFU(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ssh_host_key")
+	newKey := func() ssh.PublicKey {
+		pub, _, _ := ed25519.GenerateKey(rand.Reader)
+		k, err := ssh.NewPublicKey(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	a, b := newKey(), newKey()
+	cb := hostKeyCallback(path)
+	if err := cb("h", nil, a); err != nil {
+		t.Fatalf("first use should pin: %v", err)
+	}
+	if err := cb("h", nil, a); err != nil {
+		t.Fatalf("same key should pass: %v", err)
+	}
+	if err := cb("h", nil, b); err == nil {
+		t.Fatal("changed key must be rejected")
+	}
+}
+
+func TestEnsureStopped(t *testing.T) {
+	t.Run("already stopped: no force stop", func(t *testing.T) {
+		m := &proxmox.MockClient{VMStatus: &proxmox.VMStatus{Status: "stopped"}}
+		if err := ensureStopped(context.Background(), m, "pve", 2000, time.Second); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, c := range m.Calls {
+			if c.Method == "StopVM" {
+				t.Fatal("StopVM must not be called when the VM is already stopped")
+			}
+		}
+	})
+	t.Run("never stops: force stop then error", func(t *testing.T) {
+		m := &proxmox.MockClient{VMStatus: &proxmox.VMStatus{Status: "running"}, StopVMUPID: "UPID:x"}
+		if err := ensureStopped(context.Background(), m, "pve", 2000, 50*time.Millisecond); err == nil {
+			t.Fatal("expected an error when the VM never stops")
+		}
+		forced := false
+		for _, c := range m.Calls {
+			forced = forced || c.Method == "StopVM"
+		}
+		if !forced {
+			t.Fatal("expected StopVM to be called")
+		}
+	})
+}

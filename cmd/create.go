@@ -79,12 +79,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Step 4: If disk size exceeds template (default template ~17GB for cloud image), resize
-	templateDiskGB := 17 // Ubuntu cloud image default
-	if opts.DiskSize > templateDiskGB {
-		increase := opts.DiskSize - templateDiskGB
-		diskSize := fmt.Sprintf("+%dG", increase)
-		if err := client.ResizeDisk(ctx, opts.Node, vmid, "virtio0", diskSize); err != nil {
+	// Step 4: resize only when VM_DISK_SIZE is set; otherwise keep the template's disk.
+	if size := diskResizeTarget(opts.DiskSize); size != "" {
+		if err := client.ResizeDisk(ctx, opts.Node, vmid, "virtio0", size); err != nil {
 			return fmt.Errorf("resizing disk: %w", err)
 		}
 	}
@@ -125,6 +122,7 @@ func tryClone(ctx context.Context, client proxmox.Client, opts options.Options, 
 		Node:    opts.Node,
 		Full:    1,
 		Storage: opts.Storage,
+		Pool:    opts.Pool,
 	})
 	if err != nil {
 		return err
@@ -149,6 +147,15 @@ func tryClone(ctx context.Context, client proxmox.Client, opts options.Options, 
 		return err
 	}
 	return nil
+}
+
+// diskResizeTarget returns the absolute disk size Proxmox should grow the disk to,
+// or "" when VM_DISK_SIZE is unset and the template disk is kept as is.
+func diskResizeTarget(sizeGB int) string {
+	if sizeGB <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%dG", sizeGB)
 }
 
 func isVMIDConflict(err error) bool {

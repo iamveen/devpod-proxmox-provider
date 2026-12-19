@@ -56,6 +56,7 @@ type CloneRequest struct {
 	Node    string
 	Full    int
 	Storage string
+	Pool    string // optional resource pool for the new VM
 }
 
 // VMConfig holds parameters for configuring a VM.

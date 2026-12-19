@@ -113,9 +113,10 @@ Set options with `devpod provider set-options proxmox -o KEY=VALUE`.
 | `PROXMOX_STORAGE` | `local-lvm` | Storage pool for VM disks |
 | `PROXMOX_NETWORK` | `vmbr0` | Network bridge to attach VMs to |
 | `PROXMOX_VM_START_ID` | `2000` | Starting VMID for workspace VMs (increments until a free ID is found) |
-| `VM_MEMORY` | `4096` | VM memory in MB |
-| `VM_CORES` | `2` | Number of vCPU cores |
-| `VM_DISK_SIZE` | `50` | VM disk size in GB |
+| `PROXMOX_POOL` | _(none)_ | Resource pool for new VMs; use with `setup.sh --pool` for a pool-scoped token |
+| `VM_MEMORY` | `4096` | VM memory in MB. `0` = use the template's memory |
+| `VM_CORES` | `2` | Number of vCPU cores. `0` = use the template's cores |
+| `VM_DISK_SIZE` | `50` | Grow the disk to this size in GB (must exceed the template disk). `0` = keep the template's disk |
 
 ## Usage
 
@@ -140,7 +141,7 @@ Workspace VMs are named `devpod-{machine-id}` and tagged `devpod` in Proxmox.
 1. `devpod up` calls the provider's `create` command
 2. The provider clones the cloud-init template to a new VM
 3. Cloud-init is applied: SSH key, DHCP network, `devpod` user
-4. If `VM_DISK_SIZE` exceeds the template disk, the disk is resized
+4. `VM_MEMORY`, `VM_CORES` and `VM_DISK_SIZE` are applied to the clone; with `0` the template's RAM, cores and disk are kept
 5. The VM is started; the provider polls until the QEMU guest agent reports an IP
 6. DevPod connects via SSH, installs its agent, and launches the devcontainer
 7. Your IDE connects to the workspace over SSH
@@ -155,6 +156,32 @@ Workspace VMs are named `devpod-{machine-id}` and tagged `devpod` in Proxmox.
 | `/nodes/<node>` | `PVEAuditor` | Read node/network/storage info (`Sys.Audit`) |
 | `/storage/<storage>` | `PVEDatastoreUser` | Allocate disk space |
 | `/sdn/zones` | `PVESDNUser` | Use SDN-managed network bridges (`SDN.Use`) |
+
+### Least-privilege mode (`--pool`)
+
+The default grant on `/vms` lets the token manage **every** VM in the cluster. To limit the blast radius, run `setup.sh` with `--pool` and set `PROXMOX_POOL` in the provider:
+
+```bash
+bash setup.sh --node pve --storage local-lvm --bridge vmbr0 --pool devpod
+devpod provider set-options proxmox -o PROXMOX_POOL=devpod \
+  -o VM_MEMORY=0 -o VM_CORES=0 -o VM_DISK_SIZE=0
+```
+
+| Path | Role | Key privileges |
+|---|---|---|
+| `/pool/<pool>` | `DevPodVM` (custom) | `Pool.Allocate`, `VM.Allocate`, `VM.Audit`, `VM.PowerMgmt`, `VM.Config.{Network,Cloudinit,Options}`, `VM.GuestAgent.Audit` (PVE 9) or `VM.Monitor` (PVE 8) |
+| `/vms/<template-id>` | `PVETemplateUser` | `VM.Audit`, `VM.Clone`: use the template, nothing else |
+| `/storage/<storage>` | `PVEDatastoreUser` | Allocate disk space |
+| `/sdn/zones` | `PVESDNUser` | Use SDN-managed network bridges |
+
+What the token can and cannot do in this mode:
+
+- It can clone **only** the template (not other VMs, and not its own VMs), start/stop/delete the VMs it created in the pool, and set their cloud-init data.
+- It cannot modify or delete the template: the template stays **outside** the pool and the token only has `VM.Audit`/`VM.Clone` on it. Putting the template in the pool would hand `VM.Config.*` and `VM.Allocate` on it to the token.
+- It cannot change a VM's RAM, CPU cores or disk size (no `VM.Config.{Memory,CPU,Disk}`), so every workspace gets exactly the template's size. Set RAM, cores and disk in the template and set `VM_MEMORY=0 VM_CORES=0 VM_DISK_SIZE=0` in the provider (0 = use the template's value).
+- It has no access to `/vms`, `/nodes`, consoles, migration, snapshots, backups or guest-agent exec.
+
+Known limit: Proxmox lets a token with `VM.Allocate` create a blank VM with a large (thin) disk on its storage. Cap that with a ZFS quota on a dedicated dataset used as `PROXMOX_STORAGE`.
 
 Both the user and token receive identical grants — required because Proxmox privilege separation (`privsep=1`) computes effective permissions as the intersection of user and token ACLs.
 

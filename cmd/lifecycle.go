@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -45,12 +46,12 @@ func runDelete(cmd *cobra.Command, args []string) error {
 	if s.Status == "running" {
 		fmt.Fprintf(cmd.OutOrStdout(), "Shutting down VM %d...\n", vmid)
 		_, _ = client.ShutdownVM(ctx, opts.Node, vmid)
-		// Wait briefly for shutdown, but don't fail
-		time.Sleep(2 * time.Second)
+		// ACPI/guest-agent shutdown returns before the VM is off, and Proxmox refuses
+		// to destroy a running VM, so wait for "stopped" and force-stop if needed.
+		if err := ensureStopped(ctx, client, opts.Node, vmid, 60*time.Second); err != nil {
+			return err
+		}
 	}
-
-	// Also try stop if still running
-	_, _ = client.StopVM(ctx, opts.Node, vmid)
 
 	// Destroy the VM
 	upid, err := client.DeleteVM(ctx, opts.Node, vmid, true)
@@ -132,20 +133,38 @@ func runStop(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// command outputs the SSH command template for DevPod to execute on the VM.
-var commandCmd = &cobra.Command{
-	Use:   "command",
-	Short: "Output SSH command template for DevPod helper commands",
-	RunE:  runCommand,
-}
-
-func init() {
-	RootCmd.AddCommand(commandCmd)
-}
-
-func runCommand(cmd *cobra.Command, args []string) error {
-	// The command template uses DevPod's SSH machinery — we just output
-	// what DevPod needs to run helper commands on the machine.
-	fmt.Fprintln(cmd.OutOrStdout(), `"${DEVPOD}" helper sh -c "${COMMAND}"`)
+// ensureStopped waits up to grace for the VM to power off, then force-stops it and
+// waits up to grace again.
+func ensureStopped(ctx context.Context, client proxmox.Client, node string, vmid int, grace time.Duration) error {
+	if waitForStatus(ctx, client, node, vmid, "stopped", grace) {
+		return nil
+	}
+	upid, err := client.StopVM(ctx, node, vmid)
+	if err != nil {
+		return fmt.Errorf("force-stopping VM %d: %w", vmid, err)
+	}
+	if err := client.WaitForTask(ctx, node, upid, 2*time.Minute); err != nil {
+		return fmt.Errorf("waiting for force stop: %w", err)
+	}
+	if !waitForStatus(ctx, client, node, vmid, "stopped", grace) {
+		return fmt.Errorf("VM %d did not stop", vmid)
+	}
 	return nil
+}
+
+func waitForStatus(ctx context.Context, client proxmox.Client, node string, vmid int, want string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if s, err := client.GetVMStatus(ctx, node, vmid); err == nil && s.Status == want {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
