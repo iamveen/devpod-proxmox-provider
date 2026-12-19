@@ -457,3 +457,31 @@ func checkAuth(t *testing.T, r *http.Request, expectedToken string) {
 		t.Errorf("expected auth header '%s', got '%s'", expected, auth)
 	}
 }
+
+func TestCloneVM_Pool(t *testing.T) {
+	for _, tc := range []struct {
+		name, pool string
+		wantSet    bool
+	}{
+		{"with pool", "devpod", true},
+		{"without pool", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, client := newTestServer(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				params, _ := url.ParseQuery(string(body))
+				if got := params.Has("pool"); got != tc.wantSet {
+					t.Errorf("pool param present=%v, want %v (body %q)", got, tc.wantSet, body)
+				}
+				if tc.wantSet && params.Get("pool") != tc.pool {
+					t.Errorf("expected pool %q, got %q", tc.pool, params.Get("pool"))
+				}
+				json.NewEncoder(w).Encode(map[string]string{"data": "UPID:pve1:1:2:3:qmclone:101:u@pve:"})
+			})
+			defer server.Close()
+			if _, err := client.CloneVM(t.Context(), "pve1", 9000, proxmox.CloneRequest{NewID: 101, Name: "n", Pool: tc.pool}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}

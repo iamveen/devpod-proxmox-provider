@@ -20,6 +20,7 @@ type Options struct {
 	Storage string
 	Network string
 	VMStartID int
+	Pool string // optional Proxmox resource pool; new VMs are created inside it
 
 	// VM specs
 	Memory int
@@ -75,6 +76,9 @@ func FromEnv() Options {
 	}
 	if v := os.Getenv("PROXMOX_NETWORK"); v != "" {
 		opts.Network = v
+	}
+	if v := os.Getenv("PROXMOX_POOL"); v != "" {
+		opts.Pool = strings.TrimSpace(v)
 	}
 	if v := os.Getenv("PROXMOX_VM_START_ID"); v != "" {
 		if id, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {

@@ -18,6 +18,7 @@ optionGroups:
       - PROXMOX_STORAGE
       - PROXMOX_NETWORK
       - PROXMOX_VM_START_ID
+      - PROXMOX_POOL
   - name: "VM Specs"
     defaultVisible: false
     options:
@@ -51,6 +52,9 @@ options:
   PROXMOX_NETWORK:
     description: "Network bridge to attach VMs to"
     default: "vmbr0"
+  PROXMOX_POOL:
+    description: "Optional Proxmox resource pool. VMs are created inside it, so the API token can be scoped to /pool/<name> instead of /vms. The template must be a member of the pool."
+    default: ""
   PROXMOX_VM_START_ID:
     description: "Starting VMID for machine VMs (auto-increments until free ID found)"
     default: "2000"

@@ -164,6 +164,9 @@ func (c *HTTPClient) CloneVM(ctx context.Context, node string, templateID int, r
 	if req.Storage != "" {
 		params.Set("storage", req.Storage)
 	}
+	if req.Pool != "" {
+		params.Set("pool", req.Pool)
+	}
 	data, err := c.do(ctx, http.MethodPost, path, params)
 	if err != nil {
 		return "", err

@@ -169,3 +169,13 @@ func TestFromEnv_EmptyDefaults(t *testing.T) {
 		t.Errorf("expected empty user by default, got '%s'", opts.User)
 	}
 }
+
+func TestFromEnv_Pool(t *testing.T) {
+	if got := options.FromEnv().Pool; got != "" {
+		t.Errorf("expected empty default pool, got %q", got)
+	}
+	t.Setenv("PROXMOX_POOL", " devpod ")
+	if got := options.FromEnv().Pool; got != "devpod" {
+		t.Errorf("expected pool 'devpod', got %q", got)
+	}
+}

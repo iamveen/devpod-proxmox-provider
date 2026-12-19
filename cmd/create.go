@@ -125,6 +125,7 @@ func tryClone(ctx context.Context, client proxmox.Client, opts options.Options, 
 		Node:    opts.Node,
 		Full:    1,
 		Storage: opts.Storage,
+		Pool:    opts.Pool,
 	})
 	if err != nil {
 		return err

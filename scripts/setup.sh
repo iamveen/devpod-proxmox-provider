@@ -15,6 +15,11 @@
 #                   raw  — required for LVM/Ceph storage
 #                   qcow2 — use for directory-backed storage (local, NFS)
 #   --template-name Override template name    (default: devpod-<distro>-<version>)
+#   --pool          Resource pool name. Enables least-privilege mode: a custom
+#                   role is granted on /pool/<name> only (not on /vms), and the
+#                   template gets the read/clone-only PVETemplateUser role. The
+#                   template stays OUTSIDE the pool so it cannot be modified.
+#                   Set PROXMOX_POOL in DevPod. VM size comes from the template.
 #   --dry-run       Print what would be done without making any changes
 #
 # Example (run directly on the host):
@@ -32,6 +37,7 @@ VMID="9000"
 IMAGE="ubuntu:24.04"
 DISK_FORMAT="raw"
 TEMPLATE_NAME=""
+POOL=""
 DRY_RUN=0
 
 DEVPOD_USER="devpod@pve"
@@ -67,6 +73,7 @@ while [[ $# -gt 0 ]]; do
         --image)         IMAGE="$2";         shift 2 ;;
         --disk-format)   DISK_FORMAT="$2";   shift 2 ;;
         --template-name) TEMPLATE_NAME="$2"; shift 2 ;;
+        --pool)          POOL="$2";          shift 2 ;;
         --dry-run)       DRY_RUN=1;          shift   ;;
         --help|-h)       usage ;;
         *) die "Unknown option: $1" ;;
@@ -114,6 +121,7 @@ log "VMID:          ${VMID}"
 log "Image:         ${IMAGE} (codename: ${CODENAME})"
 log "Disk format:   ${DISK_FORMAT}"
 log "Template name: ${TEMPLATE_NAME}"
+log "Pool:          ${POOL:-<none: legacy /vms grant>}"
 [[ $DRY_RUN -eq 1 ]] && log "Mode:          dry-run (no changes will be made)"
 
 # ── phase 1: service account ──────────────────────────────────────────────────
@@ -142,20 +150,56 @@ else
     fi
 fi
 
-# ACLs — pvesh set /access/acl is idempotent (PUT)
-# /vms — VM operations (VM.Audit, VM.Clone, VM.Config.*, VM.PowerMgmt, etc.)
-run pvesh set /access/acl --path "/vms"                --roles "PVEVMAdmin"            --users  "${DEVPOD_USER}"
-run pvesh set /access/acl --path "/vms"                --roles "PVEVMAdmin"            --tokens "${DEVPOD_TOKEN_ID}"
-# /nodes/${NODE} — node-level audit (Sys.Audit for network/storage listing)
-run pvesh set /access/acl --path "/nodes/${NODE}"      --roles "PVEAuditor"            --users  "${DEVPOD_USER}"
-run pvesh set /access/acl --path "/nodes/${NODE}"      --roles "PVEAuditor"            --tokens "${DEVPOD_TOKEN_ID}"
-# /storage/${STORAGE} — disk allocation for clones and cloud-init drives
-run pvesh set /access/acl --path "/storage/${STORAGE}" --roles "PVEDatastoreUser"      --users  "${DEVPOD_USER}"
-run pvesh set /access/acl --path "/storage/${STORAGE}" --roles "PVEDatastoreUser"      --tokens "${DEVPOD_TOKEN_ID}"
-# /sdn/zones — SDN.Use required when cloning a VM onto a bridge managed by Proxmox SDN
-run pvesh set /access/acl --path "/sdn/zones"          --roles "PVESDNUser"            --users  "${DEVPOD_USER}"
-run pvesh set /access/acl --path "/sdn/zones"          --roles "PVESDNUser"            --tokens "${DEVPOD_TOKEN_ID}"
-[[ $DRY_RUN -eq 0 ]] && log "ACL grants applied on /vms, /nodes/${NODE}, /storage/${STORAGE}, and /sdn/zones"
+# grant: apply one role to both the user and the token. privsep=1 makes the
+# effective permission the intersection of both, so they need identical grants.
+grant() {  # grant <path> <role>
+    run pvesh set /access/acl --path "$1" --roles "$2" --users  "${DEVPOD_USER}"
+    run pvesh set /access/acl --path "$1" --roles "$2" --tokens "${DEVPOD_TOKEN_ID}"
+}
+
+if [[ -n "$POOL" ]]; then
+    # Least-privilege mode: custom role, granted only on the pool.
+    # PVE 9 dropped VM.Monitor in favour of VM.GuestAgent.Audit (agent IP lookup).
+    PVE_MAJOR=$(pveversion 2>/dev/null | sed -E 's|^pve-manager/([0-9]+).*|\1|')
+    [[ "$PVE_MAJOR" =~ ^[0-9]+$ ]] || die "Could not determine Proxmox major version from pveversion"
+    if (( PVE_MAJOR >= 9 )); then GUEST_PRIV="VM.GuestAgent.Audit"; else GUEST_PRIV="VM.Monitor"; fi
+    ROLE="DevPodVM"
+    # No VM.Clone (cloning is allowed only from the template, via PVETemplateUser) and no
+    # VM.Config.{CPU,Memory,Disk}: every VM gets the size set in the template.
+    PRIVS="Pool.Allocate VM.Allocate VM.Audit VM.PowerMgmt VM.Config.Network VM.Config.Cloudinit VM.Config.Options ${GUEST_PRIV}"
+
+    if pveum role list --output-format json 2>/dev/null | grep -q "\"roleid\":\"${ROLE}\""; then
+        run pveum role modify "${ROLE}" --privs "${PRIVS}"
+        log "Updated role ${ROLE}"
+    else
+        run pveum role add "${ROLE}" --privs "${PRIVS}"
+        log "Created role ${ROLE}"
+    fi
+
+    if pveum pool list --output-format json 2>/dev/null | grep -q "\"poolid\":\"${POOL}\""; then
+        log "Pool ${POOL} already exists"
+    else
+        run pveum pool add "${POOL}" --comment "DevPod workspaces"
+        log "Created pool ${POOL}"
+    fi
+
+    grant "/pool/${POOL}"        "${ROLE}"
+    grant "/vms/${VMID}"         "PVETemplateUser"
+    grant "/storage/${STORAGE}"  "PVEDatastoreUser"
+    grant "/sdn/zones"           "PVESDNUser"
+    [[ $DRY_RUN -eq 0 ]] && log "ACL grants applied on /pool/${POOL}, /vms/${VMID} (template, clone-only), /storage/${STORAGE}, /sdn/zones"
+else
+    # Legacy mode: broad grants (kept for backwards compatibility).
+    # /vms — VM operations (VM.Audit, VM.Clone, VM.Config.*, VM.PowerMgmt, etc.)
+    grant "/vms"                 "PVEVMAdmin"
+    # /nodes/${NODE} — node-level audit (Sys.Audit for network/storage listing)
+    grant "/nodes/${NODE}"       "PVEAuditor"
+    # /storage/${STORAGE} — disk allocation for clones and cloud-init drives
+    grant "/storage/${STORAGE}"  "PVEDatastoreUser"
+    # /sdn/zones — SDN.Use required when cloning onto a bridge managed by Proxmox SDN
+    grant "/sdn/zones"           "PVESDNUser"
+    [[ $DRY_RUN -eq 0 ]] && log "ACL grants applied on /vms, /nodes/${NODE}, /storage/${STORAGE}, and /sdn/zones"
+fi
 
 if [[ -n "$TOKEN_VALUE" ]]; then
     echo ""
@@ -285,6 +329,7 @@ PARTIAL_VM_CREATED=0
 # Cleanup downloaded image
 run rm -f "${IMG_PATH}"
 
+
 echo ""
 if [[ $DRY_RUN -eq 1 ]]; then
     echo "✓ Dry run complete — no changes were made"
@@ -295,5 +340,6 @@ else
     echo ""
     echo "  Set in your DevPod provider config:"
     echo "    PROXMOX_TEMPLATE=${TEMPLATE_NAME}"
+    [[ -n "$POOL" ]] && echo "    PROXMOX_POOL=${POOL}"
 fi
 echo ""

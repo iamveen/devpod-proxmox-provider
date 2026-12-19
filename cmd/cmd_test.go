@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iamveen/devpod-proxmox-provider/pkg/options"
 	"github.com/iamveen/devpod-proxmox-provider/pkg/proxmox"
 )
 
@@ -259,3 +260,25 @@ func TestMockClient_RecordsAllCalls(t *testing.T) {
 	}
 }
 
+
+func TestTryClone_PassesPool(t *testing.T) {
+	mock := &proxmox.MockClient{CloneVMUPID: "UPID:x"}
+	opts := options.Options{Node: "pve", Storage: "local-lvm", Pool: "devpod", Cores: 2, Memory: 4096}
+	if err := tryClone(context.Background(), mock, opts, 9000, 2001, "devpod-m", "key"); err != nil {
+		t.Fatalf("tryClone: %v", err)
+	}
+	for _, c := range mock.Calls {
+		if c.Method != "CloneVM" {
+			continue
+		}
+		req, ok := c.Args[2].(proxmox.CloneRequest)
+		if !ok {
+			t.Fatalf("unexpected CloneVM args: %#v", c.Args)
+		}
+		if req.Pool != "devpod" {
+			t.Errorf("expected Pool 'devpod', got %q", req.Pool)
+		}
+		return
+	}
+	t.Fatal("CloneVM not called")
+}
