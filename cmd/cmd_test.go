@@ -296,3 +296,30 @@ func TestHostKeyCallback_TOFU(t *testing.T) {
 		t.Fatal("changed key must be rejected")
 	}
 }
+
+func TestEnsureStopped(t *testing.T) {
+	t.Run("already stopped: no force stop", func(t *testing.T) {
+		m := &proxmox.MockClient{VMStatus: &proxmox.VMStatus{Status: "stopped"}}
+		if err := ensureStopped(context.Background(), m, "pve", 2000, time.Second); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, c := range m.Calls {
+			if c.Method == "StopVM" {
+				t.Fatal("StopVM must not be called when the VM is already stopped")
+			}
+		}
+	})
+	t.Run("never stops: force stop then error", func(t *testing.T) {
+		m := &proxmox.MockClient{VMStatus: &proxmox.VMStatus{Status: "running"}, StopVMUPID: "UPID:x"}
+		if err := ensureStopped(context.Background(), m, "pve", 2000, 50*time.Millisecond); err == nil {
+			t.Fatal("expected an error when the VM never stops")
+		}
+		forced := false
+		for _, c := range m.Calls {
+			forced = forced || c.Method == "StopVM"
+		}
+		if !forced {
+			t.Fatal("expected StopVM to be called")
+		}
+	})
+}
